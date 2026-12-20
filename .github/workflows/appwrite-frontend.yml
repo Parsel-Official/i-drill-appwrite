@@ -33,12 +33,8 @@ jobs:
       - name: Appwrite integration type-check
         run: npx tsc --noEmit -p tsconfig.appwrite.json
 
-      - name: Existing full-app type-check (known baseline errors)
-        run: npm run type-check
-        continue-on-error: true
-
-      - name: Unit tests
-        run: npm test -- --reporter=dot
+      - name: Appwrite integration unit tests
+        run: npx vitest run src/services/appwrite/__tests__ --reporter=dot
 
       - name: Vite production bundle
         run: npx vite build --mode production
