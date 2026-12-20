@@ -4,6 +4,7 @@ type AppwriteSdk = {
   Realtime: new (client: any) => any
   Presences: new (client: any) => any
   TablesDB: new (client: any) => any
+  Functions: new (client: any) => any
   ID: { unique: () => string }
   Permission: { read: (role: string) => string }
   Role: { users: () => string }
@@ -29,6 +30,7 @@ export interface AppwriteRuntime {
   realtime: any
   presences: any
   tablesDB: any
+  functions: any
   databaseId: string
   telemetryTableId: string
 }
@@ -54,6 +56,7 @@ export function getAppwriteRuntime(): AppwriteRuntime | null {
       realtime: new sdk.Realtime(client),
       presences: new sdk.Presences(client),
       tablesDB: new sdk.TablesDB(client),
+      functions: new sdk.Functions(client),
       databaseId: databaseId as string,
       telemetryTableId: telemetryTableId as string,
     }
