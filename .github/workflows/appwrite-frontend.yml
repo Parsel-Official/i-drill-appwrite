@@ -5,6 +5,7 @@ on:
     branches: [appwrite]
     paths:
       - "frontend/**"
+      - "functions/i-drill-telemetry-api/**"
       - ".github/workflows/appwrite-frontend.yml"
   workflow_dispatch:
 
@@ -29,6 +30,9 @@ jobs:
 
       - name: Install dependencies and reconcile the stale lockfile
         run: npm install --include=dev --legacy-peer-deps --no-audit --no-fund
+
+      - name: Validate telemetry Function JavaScript syntax
+        run: node --check ../functions/i-drill-telemetry-api/src/main.js
 
       - name: Appwrite integration type-check
         run: npx tsc --noEmit -p tsconfig.appwrite.json
