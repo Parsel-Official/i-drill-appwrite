@@ -119,7 +119,7 @@ module.exports = async ({ req, res, log, error }) => {
   const presenceId = typeof body.presenceId === 'string' ? body.presenceId.trim() : '';
   const userId = req.headers?.['x-appwrite-user-id'];
 
-  if (!userId || !rigId || rigId.length > 64 || !presenceId || presenceId.length > 36 || action === 'invalid') {
+  if (!userId || !rigId || rigId.length > 64 || action === 'invalid' || (action !== 'status' && (!presenceId || presenceId.length > 36))) {
     return res.json({ ok: false, code: 'invalid_request' }, 400);
   }
 
@@ -142,7 +142,7 @@ module.exports = async ({ req, res, log, error }) => {
     const activePresences = await listActiveRigPresences(listPresences, rigId, now);
     const activeIds = new Set(activePresences.map((presence) => presence.$id ?? presence.presenceId));
 
-    if (action === 'heartbeat' || action === 'status') {
+    if (action === 'heartbeat' || (action === 'status' && presenceId)) {
       let callerPresence;
       try {
         callerPresence = await getPresence(presenceId);
