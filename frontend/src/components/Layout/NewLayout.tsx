@@ -95,7 +95,8 @@ const menuSections: MenuSection[] = [
 ]
 
 export default function NewLayout({ children }: LayoutProps) {
-  useAppwriteDashboardSession('RIG_01')
+  const sessionRigId = new URLSearchParams(window.location.search).get('rigId')?.trim() || 'RIG_01'
+  useAppwriteDashboardSession(sessionRigId)
   const location = useLocation()
   const { mode, toggle } = useThemeMode()
   const { role, setRole } = useUserRole()
