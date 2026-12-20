@@ -66,4 +66,32 @@ test('Appwrite domain API isolates maintenance data and reports real telemetry',
   const noModel = await invoke(page, 'predictions.rul', { rigId: 'RIG_01', lookbackHours: 24, modelType: 'lstm' })
   expect(noModel.statusCode).toBe(409)
   expect(noModel.data.code).toBe('model_not_deployed')
+
+  const registry = await invoke(page, 'mlops.models.list')
+  expect(registry.statusCode).toBe(200)
+  expect(Array.isArray(registry.data.rows)).toBeTruthy()
+
+  const candidate = await invoke(page, 'mlops.models.register', {
+    model_name: `e2e-model-${Date.now()}`,
+    model_version: '0.0.1',
+    model_type: 'test-metadata',
+    stage: 'candidate',
+    metrics: { validation_passed: false },
+    parameters: { purpose: 'Appwrite registry integration test' },
+  })
+  expect(candidate.statusCode).toBe(201)
+  const blockedPromotion = await invoke(page, 'mlops.models.promote', {
+    modelId: candidate.data.model.$id,
+    stage: 'production',
+  })
+  expect(blockedPromotion.statusCode).toBe(409)
+  expect(blockedPromotion.data.code).toBe('production_gate_failed')
+
+  const training = await invoke(page, 'mlops.training.request', {
+    model_name: 'e2e-anomaly',
+    experiment_name: `e2e-run-${Date.now()}`,
+  })
+  expect(training.statusCode).toBe(409)
+  expect(training.data.code).toBe('training_runtime_unavailable')
+  expect(training.data.run.status).toBe('blocked_no_runtime')
 })
