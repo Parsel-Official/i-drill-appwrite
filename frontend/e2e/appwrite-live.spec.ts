@@ -29,10 +29,14 @@ test('Appwrite dashboard authenticates, reads telemetry, and receives live rows'
     const channel = 'tablesdb.i-drill.tables.sensor_telemetry.rows'
 
     const liveRow = await new Promise((resolve, reject) => {
-      let subscription: { close?: () => void; unsubscribe?: () => void } | undefined
+      let subscription: any
+      const cleanup = () => {
+        if (typeof subscription === 'function') subscription()
+        else if (typeof subscription?.unsubscribe === 'function') subscription.unsubscribe()
+        else if (typeof subscription?.close === 'function') subscription.close()
+      }
       const timeout = window.setTimeout(() => {
-        subscription?.close?.()
-        subscription?.unsubscribe?.()
+        cleanup()
         reject(new Error('Timed out waiting for a live telemetry row (20 seconds)'))
       }, 20_000)
 
@@ -40,8 +44,7 @@ test('Appwrite dashboard authenticates, reads telemetry, and receives live rows'
         const row = event?.payload
         if (row?.rig_id !== 'RIG_01') return
         window.clearTimeout(timeout)
-        subscription?.close?.()
-        subscription?.unsubscribe?.()
+        cleanup()
         resolve({
           rigId: row.rig_id,
           sequence: row.sequence,
