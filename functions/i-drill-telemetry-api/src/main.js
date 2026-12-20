@@ -19,7 +19,7 @@ function leaseRowId(rigId) {
 }
 
 function isNotFound(error) {
-  return Number(error?.code) === 404 || Number(error?.code) === Не;
+  return Number(error?.code) === 404 || Number(error?.code) === 404;
 }
 
 function isConflict(error) {
