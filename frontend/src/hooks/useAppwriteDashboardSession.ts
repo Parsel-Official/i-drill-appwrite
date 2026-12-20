@@ -29,12 +29,14 @@ function isDashboardPresence(presence: PresenceRecord): boolean {
 }
 
 function getPresenceStartTime(presence: PresenceRecord): number {
-  const metadataTime = Number(presence.metadata?.startedAt)
-  if (Number.isFinite(metadataTime) && metadataTime > 0) return metadataTime
-
+  // Prefer Appwrite's server timestamp so clients with skewed local clocks
+  // still elect the same leader.
   const createdAt = presence.$createdAt ?? presence.createdAt
-  const parsed = createdAt ? Date.parse(createdAt) : Number.NaN
-  return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER
+  const serverTime = createdAt ? Date.parse(createdAt) : Number.NaN
+  if (Number.isFinite(serverTime)) return serverTime
+
+  const metadataTime = Number(presence.metadata?.startedAt)
+  return Number.isFinite(metadataTime) && metadataTime > 0 ? metadataTime : Number.MAX_SAFE_INTEGER
 }
 
 /**
@@ -50,7 +52,7 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
     if (!services) return
 
     let disposed = false
-    let unsubscribePresences: (() => void) | undefined
+    let unsubscribePresences: { unsubscribe: () => Promise<void> } | undefined
     let producerTimer: number | undefined
     let reconcileTimer: number | undefined
     let startupTimer: number | undefined
@@ -176,7 +178,6 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
         // Include this tab even if the initial list response races its upsert event.
         presencesById.set(presenceId, {
           presenceId,
-          userId: snapshot.userId,
           status: 'online',
           metadata: {
             app: APP_ID,
@@ -201,9 +202,11 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
       stopProducer()
       if (reconcileTimer !== undefined) window.clearTimeout(reconcileTimer)
       if (startupTimer !== undefined) window.clearTimeout(startupTimer)
-      unsubscribePresences?.()
+      if (unsubscribePresences) void unsubscribePresences.unsubscribe().catch((error) => {
+        console.warn('[i-Drill] Could not unsubscribe from presence events:', error)
+      })
       // Closing the shared Realtime socket removes this tab's connection-bound presence.
-      services.realtime.disconnect()
+      void services.realtime.disconnect()
     }
   }, [rigId])
 }

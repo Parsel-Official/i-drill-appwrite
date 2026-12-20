@@ -30,7 +30,7 @@ export function useAppwriteTelemetry(rigId: string): AppwriteTelemetryState {
     if (!enabled || !services) return
 
     let disposed = false
-    let unsubscribe: (() => void) | undefined
+    let unsubscribe: { unsubscribe: () => Promise<void> } | undefined
 
     const connect = async () => {
       try {
@@ -66,7 +66,9 @@ export function useAppwriteTelemetry(rigId: string): AppwriteTelemetryState {
     return () => {
       disposed = true
       setIsConnected(false)
-      unsubscribe?.()
+      if (unsubscribe) void unsubscribe.unsubscribe().catch((cause) => {
+        console.warn('[i-Drill] Could not unsubscribe from telemetry:', cause)
+      })
     }
   }, [enabled, rigId, services])
 
