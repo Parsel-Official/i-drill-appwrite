@@ -42,3 +42,13 @@ test("expired tabs are removed before ownership is reported", () => {
   assert.deepEqual(state.activeSessionIds, ["tab-b"]);
   assert.equal(state.ownerSessionId, "tab-b");
 });
+
+test("a late heartbeat cannot revive an expired tab", () => {
+  let now = 1_000;
+  const manager = new TabSessionManager({ ttlMs: 50, now: () => now });
+  manager.open("tab-a");
+  now += 51;
+  const state = manager.heartbeat("tab-a");
+  assert.equal(state.activeCount, 0);
+  assert.equal(state.ownerSessionId, null);
+});
