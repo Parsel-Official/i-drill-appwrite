@@ -58,7 +58,7 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
             rig_id: rigId,
             timestamp: payload.timestamp,
             sequence,
-            payload,
+            payload: JSON.stringify(payload),
           },
           permissions: [
             services.sdk.Permission.read(services.sdk.Role.users()),
