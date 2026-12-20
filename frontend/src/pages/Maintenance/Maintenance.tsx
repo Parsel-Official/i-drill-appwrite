@@ -1,6 +1,6 @@
 import { FormEvent, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { maintenanceApi } from '@/services/api'
+import { maintenanceApi } from '@/services/appwrite/domain'
 import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LineChart, Line } from 'recharts'
 import { AlertTriangle, Clock, CheckCircle2, Calendar, Wrench, Loader2, TrendingUp, Activity } from 'lucide-react'
 
