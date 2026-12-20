@@ -7,6 +7,12 @@ on:
       - "frontend/**"
       - "functions/i-drill-telemetry-api/**"
       - ".github/workflows/appwrite-frontend.yml"
+  pull_request:
+    branches: [Main]
+    paths:
+      - "frontend/**"
+      - "functions/i-drill-telemetry-api/**"
+      - ".github/workflows/appwrite-frontend.yml"
   workflow_dispatch:
 
 jobs:
@@ -24,7 +30,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
