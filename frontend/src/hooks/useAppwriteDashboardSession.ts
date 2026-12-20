@@ -128,9 +128,10 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
         await ensureAppwriteSession()
         if (disposed) return
 
-        unsubscribePresences = await services.realtime.subscribe('presences', onPresenceEvent)
+        const presenceSubscription = await services.realtime.subscribe('presences', onPresenceEvent)
+        unsubscribePresences = presenceSubscription
         if (disposed) {
-          await unsubscribePresences.unsubscribe()
+          await presenceSubscription.unsubscribe()
           return
         }
 
