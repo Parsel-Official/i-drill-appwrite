@@ -1,5 +1,6 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { Client, ID, TablesDB } = require('node-appwrite');
+const { handleDomainAction } = require('./domain');
 
 const APP_ID = 'i-drill';
 const DASHBOARD_SCOPE = 'dashboard';
@@ -114,6 +115,28 @@ async function finishTransaction(tables, transactionId, commit) {
 
 module.exports = async ({ req, res, log, error }) => {
   const body = jsonBody(req);
+  const isDomainAction = typeof body.action === 'string' &&
+    /^(maintenance\\.|predictions\\.|reporting\\.|mlops\\.)/.test(body.action);
+  if (isDomainAction) {
+    const domainUserId = req.headers?.['x-appwrite-user-id'];
+    const domainApiKey = req.headers?.['x-appwrite-key'];
+    if (!domainUserId) return res.json({ ok: false, code: 'authentication_required' }, 401);
+    if (!domainApiKey) return res.json({ ok: false, code: 'function_key_missing' }, 500);
+    try {
+      const { tables } = makeClient(domainApiKey);
+      return await handleDomainAction({
+        tables,
+        body,
+        userId: domainUserId,
+        res,
+        log,
+        error
+      });
+    } catch (cause) {
+      error(cause);
+      return res.json({ ok: false, code: 'domain_api_failed' }, 500);
+    }
+  }
   const action = ['heartbeat', 'release', 'status'].includes(body.action) ? body.action : 'invalid';
   const rigId = typeof body.rigId === 'string' ? body.rigId.trim() : '';
   const presenceId = typeof body.presenceId === 'string' ? body.presenceId.trim() : '';
