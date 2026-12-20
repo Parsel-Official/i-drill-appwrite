@@ -116,7 +116,7 @@ async function finishTransaction(tables, transactionId, commit) {
 module.exports = async ({ req, res, log, error }) => {
   const body = jsonBody(req);
   const isDomainAction = typeof body.action === 'string' &&
-    /^(maintenance\\.|predictions\\.|reporting\\.|mlops\\.)/.test(body.action);
+    /^(maintenance\.|predictions\.|reporting\.|mlops\.)/.test(body.action);
   if (isDomainAction) {
     const domainUserId = req.headers?.['x-appwrite-user-id'];
     const domainApiKey = req.headers?.['x-appwrite-key'];
