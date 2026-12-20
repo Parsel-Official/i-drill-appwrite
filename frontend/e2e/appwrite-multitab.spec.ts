@@ -56,7 +56,7 @@ test('Appwrite telemetry elects one producer, hands over on tab close, and stops
   const first = await openDashboard(context)
   const second = await openDashboard(context)
 
-  const twoViewerState = await expect.poll(async () => {
+  await expect.poll(async () => {
     const state = await getStatus(first.page, rigId, first.presenceId)
     return state.activeCount
   }, { timeout: 30_000 }).toBe(2)
@@ -82,7 +82,7 @@ test('Appwrite telemetry elects one producer, hands over on tab close, and stops
 
   await standby.page.close()
 
-  const finalStatus = await expect.poll(async () => {
+  await expect.poll(async () => {
     const response = await context.request.post(`${ENDPOINT}/functions/${FUNCTION_ID}/executions`, {
       headers: { 'X-Appwrite-Project': PROJECT_ID, 'Content-Type': 'application/json' },
       data: {
