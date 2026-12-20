@@ -222,14 +222,34 @@ module.exports = async ({ req, res, log, error }) => {
 
       if (action === 'release') {
         if (lease && lease.owner_presence_id === sessionId && lease.owner_user_id === userId) {
-          await tables.deleteRow({
+          if (activeSessions.length === 0) {
+            await tables.deleteRow({
+              databaseId,
+              tableId: leaseTableId,
+              rowId: leaseId,
+              transactionId
+            });
+            await finishTransaction(tables, transactionId, true);
+            return res.json({ ok: true, state: 'stopped' });
+          }
+
+          // Keep the sequence row while other viewers remain so the next tab
+          // takes over without resetting the producer sequence.
+          await tables.updateRow({
             databaseId,
             tableId: leaseTableId,
             rowId: leaseId,
+            data: {
+              owner_presence_id: '',
+              owner_user_id: '',
+              lease_token: randomUUID(),
+              last_heartbeat: nowIso,
+              expires_at: nowIso
+            },
             transactionId
           });
           await finishTransaction(tables, transactionId, true);
-          return res.json({ ok: true, state: activeSessions.length ? 'handover_pending' : 'stopped' });
+          return res.json({ ok: true, state: 'handover_pending' });
         }
         if (lease && activeSessions.length === 0) {
           await tables.deleteRow({ databaseId, tableId: leaseTableId, rowId: leaseId, transactionId });
