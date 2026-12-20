@@ -1,13 +1,12 @@
 import { useEffect } from 'react'
 import { appwriteEnabled, ensureAppwriteSession, getAppwriteRuntime } from '@/services/appwrite/client'
 
-const APP_ID = 'i-drill'
-const DASHBOARD_SCOPE = 'dashboard'
 const HEARTBEAT_INTERVAL_MS = 2_000
+const SESSION_TTL_MS = 12_000
 
 /**
- * Registers one presence per dashboard tab. Tabs only request a server tick;
- * the Appwrite Function owns the lease, generates sensor data and writes rows.
+ * Stores one private TablesDB session row per browser tab.
+ * The Function renews the row and owns the single producer lease for each rig.
  */
 export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
   useEffect(() => {
@@ -17,17 +16,17 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
     if (!services) return
 
     let disposed = false
-    let presenceCreated = false
+    let sessionCreated = false
     let heartbeatTimer: number | undefined
     let heartbeatInFlight = false
-    const presenceId = services.sdk.ID.unique()
+    const sessionId = services.sdk.ID.unique()
     const functionId = import.meta.env.VITE_APPWRITE_FUNCTION_ID?.trim()
 
     const invoke = async (action: 'heartbeat' | 'release') => {
       if (!functionId) throw new Error('VITE_APPWRITE_FUNCTION_ID is not configured.')
-      await services.functions.createExecution({
+      return services.functions.createExecution({
         functionId,
-        body: JSON.stringify({ action, rigId, presenceId }),
+        body: JSON.stringify({ action, rigId, sessionId }),
         async: false,
         path: '/',
         method: 'POST',
@@ -40,7 +39,7 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
       try {
         await invoke('heartbeat')
       } catch (error) {
-        console.error('[i-Drill] Appwrite telemetry heartbeat failed:', error)
+        console.error('[i-Drill] Appwrite dashboard heartbeat failed:', error)
       } finally {
         heartbeatInFlight = false
       }
@@ -48,29 +47,41 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
 
     const initialize = async () => {
       try {
-        await ensureAppwriteSession()
+        const user = await ensureAppwriteSession()
         if (disposed) return
 
-        await services.realtime.upsertPresence({
-          presenceId,
-          status: 'online',
-          metadata: {
-            app: APP_ID,
-            scope: DASHBOARD_SCOPE,
-            rigId,
+        const userRole = services.sdk.Role.user(user.$id)
+        await services.tablesDB.createRow({
+          databaseId: services.databaseId,
+          tableId: services.dashboardSessionsTableId,
+          rowId: sessionId,
+          data: {
+            owner_user_id: user.$id,
+            rig_id: rigId,
+            session_id: sessionId,
+            status: 'active',
+            last_seen: new Date().toISOString(),
+            expires_at: new Date(Date.now() + SESSION_TTL_MS).toISOString(),
           },
           permissions: [
-            services.sdk.Permission.read(services.sdk.Role.users()),
+            services.sdk.Permission.read(userRole),
+            services.sdk.Permission.update(userRole),
+            services.sdk.Permission.delete(userRole),
           ],
         })
-        presenceCreated = true
+        sessionCreated = true
 
         if (disposed) {
-          await services.presences.delete({ presenceId })
-          presenceCreated = false
+          await services.tablesDB.deleteRow({
+            databaseId: services.databaseId,
+            tableId: services.dashboardSessionsTableId,
+            rowId: sessionId,
+          })
+          sessionCreated = false
           await invoke('release')
           return
         }
+
         await heartbeat()
         if (!disposed) {
           heartbeatTimer = window.setInterval(() => {
@@ -79,13 +90,17 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
         }
       } catch (error) {
         console.error('[i-Drill] Appwrite dashboard session initialization failed:', error)
-        if (presenceCreated) {
+        if (sessionCreated) {
           void (async () => {
             try {
-              await services.presences.delete({ presenceId })
+              await services.tablesDB.deleteRow({
+                databaseId: services.databaseId,
+                tableId: services.dashboardSessionsTableId,
+                rowId: sessionId,
+              })
               await invoke('release')
             } catch (cleanupError) {
-              console.warn('[i-Drill] Could not release failed dashboard presence:', cleanupError)
+              console.warn('[i-Drill] Could not remove dashboard session:', cleanupError)
             }
           })()
         }
@@ -98,16 +113,17 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
       disposed = true
       if (heartbeatTimer !== undefined) window.clearInterval(heartbeatTimer)
 
-      if (presenceCreated) {
-        // Delete the presence first so the Function sees the latest viewer set.
-        // If the browser is terminated before this completes, the lease TTL is
-        // the fallback and prevents an abandoned producer from continuing.
+      if (sessionCreated) {
         void (async () => {
           try {
-            await services.presences.delete({ presenceId })
+            await services.tablesDB.deleteRow({
+              databaseId: services.databaseId,
+              tableId: services.dashboardSessionsTableId,
+              rowId: sessionId,
+            })
             await invoke('release')
           } catch (error) {
-            console.warn('[i-Drill] Dashboard session release deferred to lease expiry:', error)
+            console.warn('[i-Drill] Dashboard session release deferred to session expiry:', error)
           }
         })()
       }
