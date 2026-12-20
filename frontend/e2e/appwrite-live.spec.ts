@@ -76,5 +76,6 @@ test('Appwrite dashboard authenticates, reads telemetry, and receives live rows'
   expect(result.latestRow).toBeTruthy()
   expect(result.liveRow).toMatchObject({ rigId: 'RIG_01' })
   expect(result.liveRow).toHaveProperty('sequence')
+  expect(result.liveRow).toHaveProperty('timestamp')
   expect(pageErrors).toEqual([])
 })
