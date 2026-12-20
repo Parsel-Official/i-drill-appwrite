@@ -1,0 +1,64 @@
+name: Appwrite branch frontend validation
+
+on:
+  push:
+    branches: [appwrite]
+    paths:
+      - "frontend/**"
+      - "functions/i-drill-telemetry-api/**"
+      - ".github/workflows/appwrite-frontend.yml"
+  pull_request:
+    branches: [Main]
+    paths:
+      - "frontend/**"
+      - "functions/i-drill-telemetry-api/**"
+      - ".github/workflows/appwrite-frontend.yml"
+  workflow_dispatch:
+
+jobs:
+  frontend-validation:
+    name: Appwrite integration, tests, and production bundle
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies and reconcile the stale lockfile
+        run: npm install --include=dev --legacy-peer-deps --no-audit --no-fund
+
+      - name: Validate telemetry Function JavaScript syntax
+        run: node --check ../functions/i-drill-telemetry-api/src/main.js
+
+      - name: Appwrite integration type-check
+        run: npx tsc --noEmit -p tsconfig.appwrite.json
+
+      - name: Appwrite integration unit tests
+        run: npx vitest run src/services/appwrite/__tests__ --reporter=dot
+
+      - name: Vite production bundle
+        run: npx vite build --mode production
+
+      - name: Install Chromium for the Appwrite integration test
+        run: npx playwright install --with-deps chromium
+
+      - name: Verify Appwrite auth, TablesDB read, and Realtime delivery
+        run: npx playwright test e2e/appwrite-live.spec.ts --project=chromium
+        env:
+          VITE_APPWRITE_ENDPOINT: https://fra.cloud.appwrite.io/v1
+          VITE_APPWRITE_PROJECT_ID: 6abaa05d001bc0dcedd8
+          VITE_APPWRITE_DATABASE_ID: i-drill
+          VITE_APPWRITE_TELEMETRY_TABLE_ID: sensor_telemetry
+          VITE_APPWRITE_BUCKET_ID: i-drill-assets
+          VITE_APPWRITE_FUNCTION_ID: i-drill-telemetry-api
+          CI: "true"

@@ -54,6 +54,12 @@ export function useWebSocket(url: string, options?: UseWebSocketOptions): UseWeb
   const connect = useCallback(() => {
     clearReconnectTimer()
 
+    // An empty URL disables the legacy socket when Appwrite Realtime is active.
+    if (!urlRef.current) {
+      setIsConnected(false)
+      return
+    }
+
     // Avoid stacking sockets
     if (wsRef.current) {
       const prev = wsRef.current

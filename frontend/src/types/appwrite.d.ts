@@ -1,0 +1,12 @@
+/// <reference types="vite/client" />
+
+declare global {
+  interface ImportMetaEnv {
+    readonly VITE_APPWRITE_ENDPOINT?: string
+    readonly VITE_APPWRITE_PROJECT_ID?: string
+    readonly VITE_APPWRITE_DATABASE_ID?: string
+    readonly VITE_APPWRITE_TELEMETRY_TABLE_ID?: string
+  }
+}
+
+export {}
