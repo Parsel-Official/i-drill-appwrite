@@ -75,6 +75,8 @@ export const reportingApi = {
     invoke('reporting.performance', { rigId, startTime, endTime }),
   trends: (rigId: string, startTime: string, endTime: string, parameter: string, timeBucket: string) =>
     invoke('reporting.trends', { rigId, startTime, endTime, parameter, timeBucket }),
+  safety: (rigId: string, startTime?: string, endTime?: string) =>
+    invoke('reporting.safety', { rigId, startTime, endTime }),
   cost: (rigId: string, startTime?: string, endTime?: string) =>
     invoke('reporting.cost', { rigId, startTime, endTime }),
 }
