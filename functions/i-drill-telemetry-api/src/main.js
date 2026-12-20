@@ -114,12 +114,12 @@ async function finishTransaction(tables, transactionId, commit) {
 
 module.exports = async ({ req, res, log, error }) => {
   const body = jsonBody(req);
-  const action = body.action === 'release' ? 'release' : 'heartbeat';
+  const action = ['heartbeat', 'release', 'status'].includes(body.action) ? body.action : 'invalid';
   const rigId = typeof body.rigId === 'string' ? body.rigId.trim() : '';
   const presenceId = typeof body.presenceId === 'string' ? body.presenceId.trim() : '';
   const userId = req.headers?.['x-appwrite-user-id'];
 
-  if (!userId || !rigId || rigId.length > 64 || !presenceId || presenceId.length > 36) {
+  if (!userId || !rigId || rigId.length > 64 || !presenceId || presenceId.length > 36 || action === 'invalid') {
     return res.json({ ok: false, code: 'invalid_request' }, 400);
   }
 
@@ -142,7 +142,7 @@ module.exports = async ({ req, res, log, error }) => {
     const activePresences = await listActiveRigPresences(listPresences, rigId, now);
     const activeIds = new Set(activePresences.map((presence) => presence.$id ?? presence.presenceId));
 
-    if (action === 'heartbeat') {
+    if (action === 'heartbeat' || action === 'status') {
       let callerPresence;
       try {
         callerPresence = await getPresence(presenceId);
@@ -162,6 +162,27 @@ module.exports = async ({ req, res, log, error }) => {
       ) {
         return res.json({ ok: false, code: 'presence_not_active' }, 403);
       }
+    }
+
+    if (action === 'status') {
+      let currentLease = null;
+      try {
+        currentLease = await tables.getRow({
+          databaseId,
+          tableId: leaseTableId,
+          rowId: leaseId
+        });
+      } catch (readError) {
+        if (!isNotFound(readError)) throw readError;
+      }
+      return res.json({
+        ok: true,
+        activeCount: activePresences.length,
+        ownerIsCaller: Boolean(currentLease && currentLease.owner_presence_id === presenceId),
+        leaseSequence: Number(currentLease?.sequence) || 0,
+        leaseExpiresAt: currentLease?.expires_at ?? null,
+        state: currentLease ? 'running' : 'stopped'
+      });
     }
 
     const transaction = await tables.createTransaction({ ttl: 60 });
