@@ -231,10 +231,6 @@ def infer_anomaly(payload, context):
     bucket_id = os.environ["APPWRITE_BUCKET_ID"]
     endpoint, _, _ = api_context()
 
-    response = api_request(
-        "GET",
-        f"/storage/buckets/{bucket_id}/files/{file_id}/download",
-    )
     # Storage downloads are binary, so fetch directly with the same scoped execution key.
     _, project_id, api_key = api_context()
     download = requests.get(
