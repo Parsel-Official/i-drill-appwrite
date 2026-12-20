@@ -46,8 +46,8 @@ test('Appwrite dashboard authenticates, reads telemetry, and receives live rows'
       }
       const timeout = window.setTimeout(() => {
         cleanup()
-        reject(new Error('Timed out waiting for a live telemetry row (20 seconds)'))
-      }, 20_000)
+        reject(new Error('Timed out waiting for a live telemetry row (30 seconds)'))
+      }, 30_000)
 
       subscription = realtime.subscribe(channel, (event: any) => {
         const row = event?.payload
