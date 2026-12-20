@@ -38,3 +38,29 @@ jobs:
 
       - name: Vite production bundle
         run: npx vite build --mode production
+
+      - name: Install Chromium for the deployed-site smoke test
+        run: npx playwright install --with-deps chromium
+
+      - name: Wait for the Appwrite branch preview
+        shell: bash
+        run: |
+          SITE_URL="${APPWRITE_SITE_URL:-https://branch-appwrite-b8086c7f82c37054.appwrite.network}"
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error "$SITE_URL" -o /dev/null; then
+              echo "Preview is responding: $SITE_URL"
+              exit 0
+            fi
+            echo "Preview not ready yet (attempt $attempt/30)"
+            sleep 10
+          done
+          echo "Appwrite branch preview did not become reachable."
+          exit 1
+        env:
+          APPWRITE_SITE_URL: ${{ vars.APPWRITE_SITE_URL }}
+
+      - name: Verify Appwrite auth, TablesDB read, and Realtime delivery
+        run: npx playwright test e2e/appwrite-live.spec.ts --project=chromium
+        env:
+          APPWRITE_SITE_URL: ${{ vars.APPWRITE_SITE_URL }}
+          CI: "true"
