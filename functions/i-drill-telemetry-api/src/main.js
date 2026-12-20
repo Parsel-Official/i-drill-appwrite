@@ -66,15 +66,15 @@ function generateSensorSample(sequence) {
   };
 }
 
-function makeClient() {
+function makeClient(apiKey) {
   const client = new Client()
     .setEndpoint(process.env.APPWRITE_FUNCTION_API_ENDPOINT)
     .setProject(process.env.APPWRITE_FUNCTION_PROJECT_ID)
-    .setKey(process.env.APPWRITE_FUNCTION_API_KEY);
+    .setKey(apiKey);
   const endpoint = process.env.APPWRITE_FUNCTION_API_ENDPOINT.replace(/\/$/, '');
   const headers = {
     'X-Appwrite-Project': process.env.APPWRITE_FUNCTION_PROJECT_ID,
-    'X-Appwrite-Key': process.env.APPWRITE_FUNCTION_API_KEY,
+    'X-Appwrite-Key': apiKey,
     'Content-Type': 'application/json'
   };
   const request = async (path) => {
@@ -127,7 +127,9 @@ module.exports = async ({ req, res, log, error }) => {
     return res.json({ ok: false, code: 'server_misconfigured' }, 500);
   }
 
-  const { tables, getPresence, listPresences } = makeClient();
+  const ephemeralKey = req.headers?.['x-appwrite-key'];
+  if (!ephemeralKey) return res.json({ ok: false, code: 'missing_function_key' }, 500);
+  const { tables, getPresence, listPresences } = makeClient(ephemeralKey);
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const leaseId = leaseRowId(rigId);
