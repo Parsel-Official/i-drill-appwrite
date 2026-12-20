@@ -6,8 +6,12 @@ type AppwriteSdk = {
   TablesDB: new (client: any) => any
   Functions: new (client: any) => any
   ID: { unique: () => string }
-  Permission: { read: (role: string) => string }
-  Role: { users: () => string }
+  Permission: {
+    read: (role: string) => string
+    update: (role: string) => string
+    delete: (role: string) => string
+  }
+  Role: { users: () => string; user: (userId: string) => string }
 }
 
 declare global {
@@ -20,6 +24,7 @@ const endpoint = import.meta.env.VITE_APPWRITE_ENDPOINT?.trim()
 const projectId = import.meta.env.VITE_APPWRITE_PROJECT_ID?.trim()
 const databaseId = import.meta.env.VITE_APPWRITE_DATABASE_ID?.trim()
 const telemetryTableId = import.meta.env.VITE_APPWRITE_TELEMETRY_TABLE_ID?.trim()
+const dashboardSessionsTableId = import.meta.env.VITE_APPWRITE_DASHBOARD_SESSIONS_TABLE_ID?.trim() || 'dashboard_sessions'
 
 export const appwriteEnabled = Boolean(endpoint && projectId && databaseId && telemetryTableId)
 
@@ -33,6 +38,7 @@ export interface AppwriteRuntime {
   functions: any
   databaseId: string
   telemetryTableId: string
+  dashboardSessionsTableId: string
 }
 
 let runtime: AppwriteRuntime | null = null
@@ -59,6 +65,7 @@ export function getAppwriteRuntime(): AppwriteRuntime | null {
       functions: new sdk.Functions(client),
       databaseId: databaseId as string,
       telemetryTableId: telemetryTableId as string,
+      dashboardSessionsTableId,
     }
   }
 
@@ -83,7 +90,8 @@ export async function ensureAppwriteSession(): Promise<any> {
       } catch (error) {
         const status = (error as { code?: number })?.code
         if (status !== 401) throw error
-        return services.account.createAnonymousSession()
+        await services.account.createAnonymousSession()
+        return services.account.get()
       }
     })().catch((error) => {
       sessionPromise = null
