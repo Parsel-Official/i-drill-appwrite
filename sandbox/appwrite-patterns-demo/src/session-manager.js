@@ -24,6 +24,7 @@ export class TabSessionManager {
   }
 
   heartbeat(sessionId) {
+    this.#removeExpired();
     const session = this.sessions.get(sessionId);
     if (!session) return this.status();
     const timestamp = this.now();
