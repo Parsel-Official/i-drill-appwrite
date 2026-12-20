@@ -1,10 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { Client, ID, Presences, Query, TablesDB } from 'node-appwrite';
+const { createHash, randomUUID } = require('node:crypto');
+const { Client, ID, Presences, Query, TablesDB } = require('node-appwrite');
 
 const APP_ID = 'i-drill';
 const DASHBOARD_SCOPE = 'dashboard';
 const LEASE_TTL_MS = 12_000;
-const SAMPLE_INTERVAL_MS = 2_000;
 
 function jsonBody(req) {
   if (req.bodyJson && typeof req.bodyJson === 'object') return req.bodyJson;
@@ -19,7 +18,7 @@ function leaseRowId(rigId) {
 }
 
 function isNotFound(error) {
-  return Number(error?.code) === 404 || Number(error?.code) === 404;
+  return Number(error?.code) === 404;
 }
 
 function isConflict(error) {
@@ -92,7 +91,7 @@ async function finishTransaction(tables, transactionId, commit) {
   await tables.updateTransaction({ transactionId, commit });
 }
 
-export default async ({ req, res, log, error }) => {
+module.exports = async ({ req, res, log, error }) => {
   const body = jsonBody(req);
   const action = body.action === 'release' ? 'release' : 'heartbeat';
   const rigId = typeof body.rigId === 'string' ? body.rigId.trim() : '';
