@@ -62,3 +62,14 @@ jobs:
           VITE_APPWRITE_BUCKET_ID: i-drill-assets
           VITE_APPWRITE_FUNCTION_ID: i-drill-telemetry-api
           CI: "true"
+
+      - name: Verify multi-tab producer election, handover, and shutdown
+        run: npx playwright test e2e/appwrite-multitab.spec.ts --project=chromium
+        env:
+          VITE_APPWRITE_ENDPOINT: https://fra.cloud.appwrite.io/v1
+          VITE_APPWRITE_PROJECT_ID: 6abaa05d001bc0dcedd8
+          VITE_APPWRITE_DATABASE_ID: i-drill
+          VITE_APPWRITE_TELEMETRY_TABLE_ID: sensor_telemetry
+          VITE_APPWRITE_BUCKET_ID: i-drill-assets
+          VITE_APPWRITE_FUNCTION_ID: i-drill-telemetry-api
+          CI: "true"
