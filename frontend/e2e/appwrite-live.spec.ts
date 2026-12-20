@@ -1,0 +1,66 @@
+import { test, expect } from '@playwright/test'
+
+const siteUrl = process.env.APPWRITE_SITE_URL || 'https://branch-appwrite-b8086c7f82c37054.appwrite.network'
+
+test('Appwrite dashboard authenticates, reads telemetry, and receives live rows', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+
+  await page.goto(siteUrl, { waitUntil: 'domcontentloaded' })
+  await expect(page.locator('header').filter({ hasText: 'i-Drill' })).toBeVisible({ timeout: 30_000 })
+
+  await page.waitForFunction(() => Boolean((window as any).Appwrite), null, { timeout: 20_000 })
+
+  const result = await page.evaluate(async () => {
+    const sdk = (window as any).Appwrite
+    const client = new sdk.Client()
+      .setEndpoint('https://fra.cloud.appwrite.io/v1')
+      .setProject('6abaa05d001bc0dcedd8')
+
+    const account = new sdk.Account(client)
+    const user = await account.get()
+    const tablesDB = new sdk.TablesDB(client)
+    const rows = await tablesDB.listRows({
+      databaseId: 'i-drill',
+      tableId: 'sensor_telemetry',
+    })
+
+    const realtime = new sdk.Realtime(client)
+    const channel = 'tablesdb.i-drill.tables.sensor_telemetry.rows'
+
+    const liveRow = await new Promise((resolve, reject) => {
+      let subscription: { close?: () => void; unsubscribe?: () => void } | undefined
+      const timeout = window.setTimeout(() => {
+        subscription?.close?.()
+        subscription?.unsubscribe?.()
+        reject(new Error('Timed out waiting for a live telemetry row (20 seconds)'))
+      }, 20_000)
+
+      subscription = realtime.subscribe(channel, (event: any) => {
+        const row = event?.payload
+        if (row?.rig_id !== 'RIG_01') return
+        window.clearTimeout(timeout)
+        subscription?.close?.()
+        subscription?.unsubscribe?.()
+        resolve({
+          rigId: row.rig_id,
+          sequence: row.sequence,
+          timestamp: row.timestamp,
+        })
+      })
+    })
+
+    return {
+      userId: user.$id,
+      rowCount: rows.total,
+      latestRow: rows.rows?.[0] ?? null,
+      liveRow,
+    }
+  })
+
+  expect(result.userId).toBeTruthy()
+  expect(result.rowCount).toBeGreaterThan(0)
+  expect(result.latestRow).toBeTruthy()
+  expect(result.liveRow).toMatchObject({ rigId: 'RIG_01' })
+  expect(pageErrors).toEqual([])
+})
