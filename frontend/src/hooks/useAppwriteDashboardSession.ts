@@ -1,48 +1,17 @@
 import { useEffect } from 'react'
 import { appwriteEnabled, ensureAppwriteSession, getAppwriteRuntime } from '@/services/appwrite/client'
+import { electDashboardLeader, getPresenceId, isDashboardPresence, type DashboardPresence } from '@/services/appwrite/leadership'
 import { generateSimulatedSensorData } from '@/services/appwrite/simulation'
-
-interface PresenceRecord {
-  $id?: string
-  presenceId?: string
-  userId?: string
-  status?: string
-  metadata?: Record<string, unknown>
-  $createdAt?: string
-  createdAt?: string
-}
 
 const APP_ID = 'i-drill'
 const DASHBOARD_SCOPE = 'dashboard'
 const SIMULATION_INTERVAL_MS = 2000
-
-function getPresenceId(presence: PresenceRecord): string {
-  return String(presence.$id ?? presence.presenceId ?? '')
-}
-
-function isDashboardPresence(presence: PresenceRecord): boolean {
-  return (
-    presence.status === 'online' &&
-    presence.metadata?.app === APP_ID &&
-    presence.metadata?.scope === DASHBOARD_SCOPE
-  )
-}
-
-function getPresenceStartTime(presence: PresenceRecord): number {
-  // Prefer Appwrite's server timestamp so clients with skewed local clocks
-  // still elect the same leader.
-  const createdAt = presence.$createdAt ?? presence.createdAt
-  const serverTime = createdAt ? Date.parse(createdAt) : Number.NaN
-  if (Number.isFinite(serverTime)) return serverTime
-
-  const metadataTime = Number(presence.metadata?.startedAt)
-  return Number.isFinite(metadataTime) && metadataTime > 0 ? metadataTime : Number.MAX_SAFE_INTEGER
-}
+const LEADER_STARTUP_GRACE_MS = 1200
 
 /**
- * Keeps one presence per open dashboard tab and elects one active tab as
- * the simulator. Appwrite removes the presence automatically when its
- * Realtime connection closes, so the final viewer naturally stops the stream.
+ * Keeps one Appwrite presence per open product tab and elects exactly one
+ * visible tab as the telemetry producer. The shared Realtime connection is
+ * intentionally not disconnected here because other hooks use it too.
  */
 export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
   useEffect(() => {
@@ -52,13 +21,19 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
     if (!services) return
 
     let disposed = false
+    let snapshotReady = false
+    let presenceCreated = false
+    let isLeader = false
+    let isPublishing = false
     let unsubscribePresences: { unsubscribe: () => Promise<void> } | undefined
     let producerTimer: number | undefined
     let reconcileTimer: number | undefined
     let startupTimer: number | undefined
     let sequence = 0
+
     const presenceId = services.sdk.ID.unique()
-    const presencesById = new Map<string, PresenceRecord>()
+    const presencesById = new Map<string, DashboardPresence>()
+    const pendingPresenceEvents: any[] = []
 
     const stopProducer = () => {
       if (producerTimer !== undefined) {
@@ -68,8 +43,9 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
     }
 
     const publishSample = async () => {
-      if (disposed) return
+      if (disposed || !isLeader || isPublishing) return
 
+      isPublishing = true
       const payload = generateSimulatedSensorData()
       sequence += 1
 
@@ -90,29 +66,25 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
         })
       } catch (error) {
         console.error('[i-Drill] Appwrite telemetry write failed:', error)
+      } finally {
+        isPublishing = false
       }
     }
 
     const reconcileLeadership = () => {
-      if (disposed) return
+      if (disposed || !snapshotReady) return
 
-      const activePresences = Array.from(presencesById.entries())
-        .filter(([, presence]) => isDashboardPresence(presence))
-        .sort(([, left], [, right]) => {
-          const timeDifference = getPresenceStartTime(left) - getPresenceStartTime(right)
-          if (timeDifference !== 0) return timeDifference
-          return getPresenceId(left).localeCompare(getPresenceId(right))
-        })
+      const electedLeaderId = electDashboardLeader(presencesById.entries())
+      const shouldLead = electedLeaderId === presenceId
 
-      const electedLeaderId = activePresences[0]?.[0]
-      const isLeader = electedLeaderId === presenceId
-
-      if (isLeader && producerTimer === undefined) {
+      if (shouldLead && !isLeader) {
+        isLeader = true
         void publishSample()
         producerTimer = window.setInterval(() => {
           void publishSample()
         }, SIMULATION_INTERVAL_MS)
-      } else if (!isLeader) {
+      } else if (!shouldLead && isLeader) {
+        isLeader = false
         stopProducer()
       }
     }
@@ -122,8 +94,8 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
       reconcileTimer = window.setTimeout(reconcileLeadership, 150)
     }
 
-    const onPresenceEvent = (event: any) => {
-      const presence = event?.payload as PresenceRecord | undefined
+    const applyPresenceEvent = (event: any) => {
+      const presence = event?.payload as DashboardPresence | undefined
       if (!presence) return
 
       const id = getPresenceId(presence)
@@ -132,14 +104,22 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
       const eventNames = Array.isArray(event.events) ? event.events as string[] : []
       const isDelete = eventNames.some((name) => name.endsWith('.delete'))
 
-      if (isDelete) {
+      if (isDelete || !isDashboardPresence(presence, APP_ID, DASHBOARD_SCOPE)) {
         presencesById.delete(id)
-      } else if (isDashboardPresence(presence)) {
-        presencesById.set(id, presence)
       } else {
-        presencesById.delete(id)
+        presencesById.set(id, presence)
+      }
+    }
+
+    const onPresenceEvent = (event: any) => {
+      // Buffer events received during the initial list() snapshot. Replaying
+      // them after the snapshot prevents a concurrent join/leave being lost.
+      if (!snapshotReady) {
+        pendingPresenceEvents.push(event)
+        return
       }
 
+      applyPresenceEvent(event)
       scheduleReconcile()
     }
 
@@ -149,6 +129,10 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
         if (disposed) return
 
         unsubscribePresences = await services.realtime.subscribe('presences', onPresenceEvent)
+        if (disposed) {
+          await unsubscribePresences.unsubscribe()
+          return
+        }
 
         await services.realtime.upsertPresence({
           presenceId,
@@ -157,41 +141,54 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
             app: APP_ID,
             scope: DASHBOARD_SCOPE,
             rigId,
-            startedAt: Date.now(),
           },
           permissions: [
             services.sdk.Permission.read(services.sdk.Role.users()),
           ],
         })
+        presenceCreated = true
+
+        if (disposed) {
+          await services.presences.delete({ presenceId })
+          return
+        }
 
         const snapshot = await services.presences.list({})
-        if (disposed) return
+        if (disposed) {
+          await services.presences.delete({ presenceId })
+          return
+        }
 
         presencesById.clear()
-        for (const presence of (snapshot.presences ?? []) as PresenceRecord[]) {
+        for (const presence of (snapshot.presences ?? []) as DashboardPresence[]) {
           const id = getPresenceId(presence)
-          if (id && isDashboardPresence(presence)) {
+          if (id && isDashboardPresence(presence, APP_ID, DASHBOARD_SCOPE)) {
             presencesById.set(id, presence)
           }
         }
 
-        // Include this tab even if the initial list response races its upsert event.
+        // Ensure this tab is represented even if the snapshot was served just
+        // before its own upsert became visible to list().
         presencesById.set(presenceId, {
           presenceId,
           status: 'online',
-          metadata: {
-            app: APP_ID,
-            scope: DASHBOARD_SCOPE,
-            rigId,
-            startedAt: Date.now(),
-          },
+          metadata: { app: APP_ID, scope: DASHBOARD_SCOPE, rigId },
         })
 
-        // Allow simultaneous first visitors to see each other's presence before
-        // starting the producer; later events trigger another election.
-        startupTimer = window.setTimeout(reconcileLeadership, 1200)
+        for (const event of pendingPresenceEvents) applyPresenceEvent(event)
+        pendingPresenceEvents.length = 0
+        snapshotReady = true
+
+        // Give simultaneous visitors time to receive each other's upsert
+        // events before all clients make the same deterministic election.
+        startupTimer = window.setTimeout(reconcileLeadership, LEADER_STARTUP_GRACE_MS)
       } catch (error) {
         console.error('[i-Drill] Appwrite dashboard presence initialization failed:', error)
+        if (presenceCreated) {
+          void services.presences.delete({ presenceId }).catch((cleanupError: unknown) => {
+            console.warn('[i-Drill] Could not remove failed dashboard presence:', cleanupError)
+          })
+        }
       }
     }
 
@@ -199,14 +196,24 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
 
     return () => {
       disposed = true
+      isLeader = false
       stopProducer()
       if (reconcileTimer !== undefined) window.clearTimeout(reconcileTimer)
       if (startupTimer !== undefined) window.clearTimeout(startupTimer)
-      if (unsubscribePresences) void unsubscribePresences.unsubscribe().catch((error) => {
-        console.warn('[i-Drill] Could not unsubscribe from presence events:', error)
-      })
-      // Closing the shared Realtime socket removes this tab's connection-bound presence.
-      void services.realtime.disconnect()
+
+      if (unsubscribePresences) {
+        void unsubscribePresences.unsubscribe().catch((error) => {
+          console.warn('[i-Drill] Could not unsubscribe from presence events:', error)
+        })
+      }
+
+      // Delete only this tab's presence. Do not disconnect the shared Realtime
+      // client, which may still carry telemetry subscriptions from other hooks.
+      if (presenceCreated) {
+        void services.presences.delete({ presenceId }).catch((error: unknown) => {
+          console.warn('[i-Drill] Could not remove dashboard presence:', error)
+        })
+      }
     }
   }, [rigId])
 }

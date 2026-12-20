@@ -57,9 +57,9 @@ The Appwrite Cloud region endpoint and project hostname must be registered as a 
 
 ## Realtime lifecycle
 
-The current implementation uses one presence record per open dashboard tab, rather than one record per account. This allows one account to have multiple tabs while still counting distinct userId values for viewer counts in future UI.
+The current implementation uses one presence record per open product tab, rather than one record per account. Multiple tabs from the same account are therefore counted as multiple active dashboard sessions. Closing or losing the tab's Realtime connection removes its connection-bound presence; the final active tab stops producing simulated telemetry.
 
-Leader election is deterministic: the oldest active dashboard presence wins, with presence ID as a tie-breaker. A short startup delay allows simultaneous first visitors to receive each other's presence events before starting the simulation.
+Leader election is deterministic and independent of browser clocks: the lexicographically smallest active dashboard presence ID wins. Presence events received while the initial presence snapshot is loading are buffered and replayed after the snapshot, then a short startup grace period allows simultaneous visitors to converge on the same leader. When the layout unmounts, the tab deletes only its own presence and unsubscribes from the presence channel; it does not disconnect the shared Realtime client used by telemetry subscriptions.
 
 ## Known migration work still required
 
