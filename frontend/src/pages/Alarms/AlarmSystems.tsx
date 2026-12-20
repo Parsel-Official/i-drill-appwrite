@@ -10,7 +10,7 @@ import {
   Activity,
 } from 'lucide-react'
 import { Card, Button } from '@/components/UI'
-import { maintenanceApi } from '@/services/api'
+import { maintenanceApi } from '@/services/appwrite/domain'
 
 type AlarmSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info'
 type AlarmStatus = 'active' | 'acknowledged' | 'cleared'
