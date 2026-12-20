@@ -62,7 +62,7 @@ test('Appwrite telemetry elects one producer, hands over on tab close, and stops
   }, { timeout: 30_000 }).toBe(2)
 
   const [firstState, secondState] = await Promise.all([
-    getStatus(first.page, rigId, first.presenceId),
+    getStatus(first.page, rigId, first.sessionId),
     getStatus(second.page, rigId, second.sessionId),
   ])
   expect(firstState.activeCount).toBe(2)
