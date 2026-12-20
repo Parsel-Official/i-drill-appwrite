@@ -3,6 +3,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Responsi
 import { Activity, Zap, TrendingUp, AlertCircle, Thermometer, Gauge, Droplets, Wind, Eye } from 'lucide-react'
 import { useWebSocket } from '@/hooks/useWebSocket'
 import { useAuth } from '@/context/AuthContext'
+import { useAppwriteTelemetry } from '@/hooks/useAppwriteTelemetry'
 import { formatWithUnit, getUnit, labelWithUnit } from '@/utils/units'
 
 interface SensorData {
@@ -80,15 +81,23 @@ export default function RealTimeMonitoring() {
   const [connectionStatus, setConnectionStatus] = useState<'connected' | 'disconnected' | 'connecting'>('connecting')
   const [useMockData, setUseMockData] = useState(false)
 
-  // WebSocket connection with authentication
+  // Appwrite Realtime is the production transport. Keep the local FastAPI
+  // WebSocket path only for development when Appwrite is not configured.
+  const appwriteLive = useAppwriteTelemetry(rigId)
   const wsBaseUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:8001/api/v1'
-  const { token } = useAuth() // Get token for WebSocket authentication (fallback to cookie)
-  const { data: wsData, isConnected } = useWebSocket(
-    `${wsBaseUrl}/sensor-data/ws/${rigId}`,
-    { token } // Token will be sent as query parameter, but cookies (httpOnly) are preferred
+  const { token } = useAuth()
+  const {
+    data: legacyWsData,
+    isConnected: legacyWsConnected,
+  } = useWebSocket(
+    appwriteLive.enabled ? '' : wsBaseUrl + '/sensor-data/ws/' + rigId,
+    { token }
   )
 
-  // Update connection status with a short grace period to avoid flicker
+  const wsData = appwriteLive.enabled ? appwriteLive.data : legacyWsData
+  const isConnected = appwriteLive.enabled ? appwriteLive.isConnected : legacyWsConnected
+
+  // Update connection status with a short grace period to avoid flicker.
   useEffect(() => {
     if (isConnected) {
       setConnectionStatus('connected')
@@ -99,11 +108,14 @@ export default function RealTimeMonitoring() {
     setConnectionStatus('connecting')
     const timer = window.setTimeout(() => {
       setConnectionStatus('disconnected')
-      setUseMockData(true)
+      // Local mock data remains a development fallback only. In Appwrite mode,
+      // every dashboard must consume the shared stream rather than inventing
+      // independent data in each browser.
+      setUseMockData(!appwriteLive.enabled)
     }, 1500)
 
     return () => window.clearTimeout(timer)
-  }, [isConnected])
+  }, [isConnected, appwriteLive.enabled])
 
   // Generate mock sensor data with some anomalies
   const generateMockData = (baseDepth = 5000, baseWOB = 45000, baseRPM = 150): SensorData => {
@@ -1394,7 +1406,7 @@ export default function RealTimeMonitoring() {
       {connectionStatus === 'disconnected' && !useMockData && dataPoints.length === 0 && (
         <div className="rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-500 rounded-lg p-6 text-center">
           <AlertCircle className="w-12 h-12 text-amber-500 mx-auto mb-4" />
-          <p className="text-amber-600 dark:text-amber-400">WebSocket connection unavailable. Using demo data for visualization.</p>
+          <p className="text-amber-600 dark:text-amber-400">{appwriteLive.enabled ? 'Appwrite Realtime is unavailable. Check the Appwrite project, table permissions, and environment settings.' : 'WebSocket connection unavailable. Using local demo data for development.'}</p>
         </div>
       )}
     </div>

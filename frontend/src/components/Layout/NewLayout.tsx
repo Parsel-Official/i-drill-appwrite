@@ -31,6 +31,7 @@ import { useThemeMode } from '@/context/ThemeContext'
 import { useUserRole, UserRole } from '@/context/RoleContext'
 import NotificationBadge from '@/components/Notifications/NotificationBadge'
 import DrillingRigIcon from '@/components/Logo/DrillingRigIcon'
+import { useAppwriteDashboardSession } from '@/hooks/useAppwriteDashboardSession'
 
 interface LayoutProps {
   children: ReactNode
@@ -94,6 +95,7 @@ const menuSections: MenuSection[] = [
 ]
 
 export default function NewLayout({ children }: LayoutProps) {
+  useAppwriteDashboardSession('RIG_01')
   const location = useLocation()
   const { mode, toggle } = useThemeMode()
   const { role, setRole } = useUserRole()
