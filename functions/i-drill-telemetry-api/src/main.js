@@ -71,7 +71,7 @@ function makeClient() {
     .setEndpoint(process.env.APPWRITE_FUNCTION_API_ENDPOINT)
     .setProject(process.env.APPWRITE_FUNCTION_PROJECT_ID)
     .setKey(process.env.APPWRITE_FUNCTION_API_KEY);
-  const endpoint = process.env.APPWRITE_FUNCTION_API_ENDPOINT.replace(/\\/$/, '');
+  const endpoint = process.env.APPWRITE_FUNCTION_API_ENDPOINT.replace(/\/$/, '');
   const headers = {
     'X-Appwrite-Project': process.env.APPWRITE_FUNCTION_PROJECT_ID,
     'X-Appwrite-Key': process.env.APPWRITE_FUNCTION_API_KEY,
