@@ -37,8 +37,10 @@ jobs:
       - name: Install dependencies and reconcile the stale lockfile
         run: npm install --include=dev --legacy-peer-deps --no-audit --no-fund
 
-      - name: Validate telemetry Function JavaScript syntax
-        run: node --check ../functions/i-drill-telemetry-api/src/main.js
+      - name: Validate telemetry and domain Function JavaScript syntax
+        run: |
+          node --check ../functions/i-drill-telemetry-api/src/main.js
+          node --check ../functions/i-drill-telemetry-api/src/domain.js
 
       - name: Appwrite integration type-check
         run: npx tsc --noEmit -p tsconfig.appwrite.json
@@ -65,6 +67,17 @@ jobs:
 
       - name: Verify multi-tab producer election, handover, and shutdown
         run: npx playwright test e2e/appwrite-multitab.spec.ts --project=chromium
+        env:
+          VITE_APPWRITE_ENDPOINT: https://fra.cloud.appwrite.io/v1
+          VITE_APPWRITE_PROJECT_ID: 6abaa05d001bc0dcedd8
+          VITE_APPWRITE_DATABASE_ID: i-drill
+          VITE_APPWRITE_TELEMETRY_TABLE_ID: sensor_telemetry
+          VITE_APPWRITE_BUCKET_ID: i-drill-assets
+          VITE_APPWRITE_FUNCTION_ID: i-drill-telemetry-api
+          CI: "true"
+
+      - name: Verify Appwrite maintenance and reporting domain APIs
+        run: npx playwright test e2e/appwrite-domain.spec.ts --project=chromium
         env:
           VITE_APPWRITE_ENDPOINT: https://fra.cloud.appwrite.io/v1
           VITE_APPWRITE_PROJECT_ID: 6abaa05d001bc0dcedd8
