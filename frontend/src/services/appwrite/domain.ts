@@ -61,8 +61,9 @@ export const maintenanceApi = {
 }
 
 export const predictionsApi = {
-  predictRULAuto: async (rigId: string, lookbackHours = 24, modelType = 'lstm') =>
-    invoke('predictions.rul', { rigId, lookbackHours, modelType }),
+  predictRULAuto: async (rigId: string, lookbackHours = 24, modelType = 'lstm') => ({
+    data: await invoke('predictions.rul', { rigId, lookbackHours, modelType }),
+  }),
   getHistory: async (rigId: string) => {
     const result = await invoke<{ rows: any[] }>('predictions.history.list', { rigId })
     return result.rows ?? []
