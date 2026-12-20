@@ -1,5 +1,5 @@
 const { createHash, randomUUID } = require('node:crypto');
-const { Client, ID, Presences, Query, TablesDB } = require('node-appwrite');
+const { Client, ID, TablesDB } = require('node-appwrite');
 
 const APP_ID = 'i-drill';
 const DASHBOARD_SCOPE = 'dashboard';
@@ -71,14 +71,31 @@ function makeClient() {
     .setEndpoint(process.env.APPWRITE_FUNCTION_API_ENDPOINT)
     .setProject(process.env.APPWRITE_FUNCTION_PROJECT_ID)
     .setKey(process.env.APPWRITE_FUNCTION_API_KEY);
+  const endpoint = process.env.APPWRITE_FUNCTION_API_ENDPOINT.replace(/\\/$/, '');
+  const headers = {
+    'X-Appwrite-Project': process.env.APPWRITE_FUNCTION_PROJECT_ID,
+    'X-Appwrite-Key': process.env.APPWRITE_FUNCTION_API_KEY,
+    'Content-Type': 'application/json'
+  };
+  const request = async (path) => {
+    const response = await fetch(endpoint + path, { method: 'GET', headers });
+    if (!response.ok) {
+      const body = await response.text();
+      const failure = new Error(`Appwrite API ${response.status}: ${body}`);
+      failure.code = response.status;
+      throw failure;
+    }
+    return response.json();
+  };
   return {
     tables: new TablesDB(client),
-    presences: new Presences(client)
+    getPresence: (presenceId) => request('/presences/' + encodeURIComponent(presenceId)),
+    listPresences: () => request('/presences?queries%5B%5D=limit%28100%29')
   };
 }
 
-async function listActiveRigPresences(presences, rigId, now) {
-  const result = await presences.list({ queries: [Query.limit(100)] });
+async function listActiveRigPresences(listPresences, rigId, now) {
+  const result = await listPresences();
   return (result.presences ?? []).filter((presence) =>
     isUnexpired(presence, now) &&
     presence.metadata?.app === APP_ID &&
@@ -110,17 +127,17 @@ module.exports = async ({ req, res, log, error }) => {
     return res.json({ ok: false, code: 'server_misconfigured' }, 500);
   }
 
-  const { tables, presences } = makeClient();
+  const { tables, getPresence, listPresences } = makeClient();
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const leaseId = leaseRowId(rigId);
 
   try {
-    const activePresences = await listActiveRigPresences(presences, rigId, now);
+    const activePresences = await listActiveRigPresences(listPresences, rigId, now);
     const activeIds = new Set(activePresences.map((presence) => presence.$id ?? presence.presenceId));
 
     if (action === 'heartbeat') {
-      const callerPresence = await presences.get({ presenceId });
+      const callerPresence = await getPresence(presenceId);
       if (
         callerPresence.userId !== userId ||
         !activeIds.has(presenceId) ||
