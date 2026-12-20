@@ -5,40 +5,40 @@ const PROJECT_ID = '6abaa05d001bc0dcedd8'
 const FUNCTION_ID = 'i-drill-telemetry-api'
 
 function capturePresenceId(page: Page): () => string | null {
-  let presenceId: string | null = null
+  let sessionId: string | null = null
   page.on('request', (request) => {
     if (!request.url().includes(`/functions/${FUNCTION_ID}/executions`)) return
     try {
       const body = request.postDataJSON()?.body
       if (typeof body === 'string') {
         const parsed = JSON.parse(body)
-        if (typeof parsed.presenceId === 'string') presenceId = parsed.presenceId
+        if (typeof parsed.sessionId === 'string') sessionId = parsed.sessionId
       }
     } catch {
       // Ignore non-JSON requests; the first heartbeat carries the presence ID.
     }
   })
-  return () => presenceId
+  return () => sessionId
 }
 
 async function openDashboard(context: BrowserContext, rigId: string) {
   const page = await context.newPage()
-  const getPresenceId = capturePresenceId(page)
+  const getSessionId = capturePresenceId(page)
   await page.goto(`/?rigId=${encodeURIComponent(rigId)}`, { waitUntil: 'domcontentloaded' })
   await expect(page.locator('header').filter({ hasText: 'i-Drill' })).toBeVisible({ timeout: 30_000 })
   await page.waitForFunction(() => Boolean((window as any).Appwrite), null, { timeout: 20_000 })
-  await expect.poll(() => getPresenceId(), { timeout: 30_000 }).not.toBeNull()
-  return { page, presenceId: getPresenceId() as string }
+  await expect.poll(() => getSessionId(), { timeout: 30_000 }).not.toBeNull()
+  return { page, sessionId: getSessionId() as string }
 }
 
-async function getStatus(page: Page, rigId: string, presenceId?: string) {
-  return page.evaluate(async ({ rigId, presenceId, endpoint, projectId, functionId }) => {
+async function getStatus(page: Page, rigId: string, sessionId?: string) {
+  return page.evaluate(async ({ rigId, sessionId, endpoint, projectId, functionId }) => {
     const sdk = (window as any).Appwrite
     const client = new sdk.Client().setEndpoint(endpoint).setProject(projectId)
     const functions = new sdk.Functions(client)
     const execution = await functions.createExecution({
       functionId,
-      body: JSON.stringify({ action: 'status', rigId, ...(presenceId ? { presenceId } : {}) }),
+      body: JSON.stringify({ action: 'status', rigId, ...(sessionId ? { sessionId } : {}) }),
       async: false,
       path: '/',
       method: 'POST',
@@ -47,7 +47,7 @@ async function getStatus(page: Page, rigId: string, presenceId?: string) {
       throw new Error(`Status check failed: ${execution.statusCode} ${execution.responseBody}`)
     }
     return JSON.parse(execution.responseBody)
-  }, { rigId, presenceId, endpoint: ENDPOINT, projectId: PROJECT_ID, functionId: FUNCTION_ID })
+  }, { rigId, sessionId, endpoint: ENDPOINT, projectId: PROJECT_ID, functionId: FUNCTION_ID })
 }
 
 test('Appwrite telemetry elects one producer, hands over on tab close, and stops after last viewer', async ({ context }) => {
@@ -57,13 +57,13 @@ test('Appwrite telemetry elects one producer, hands over on tab close, and stops
   const second = await openDashboard(context, rigId)
 
   await expect.poll(async () => {
-    const state = await getStatus(first.page, rigId, first.presenceId)
+    const state = await getStatus(first.page, rigId, first.sessionId)
     return state.activeCount
   }, { timeout: 30_000 }).toBe(2)
 
   const [firstState, secondState] = await Promise.all([
     getStatus(first.page, rigId, first.presenceId),
-    getStatus(second.page, rigId, second.presenceId),
+    getStatus(second.page, rigId, second.sessionId),
   ])
   expect(firstState.activeCount).toBe(2)
   expect(secondState.activeCount).toBe(2)
@@ -76,7 +76,7 @@ test('Appwrite telemetry elects one producer, hands over on tab close, and stops
   await owner.page.close()
 
   await expect.poll(async () => {
-    const state = await getStatus(standby.page, rigId, standby.presenceId)
+    const state = await getStatus(standby.page, rigId, standby.sessionId)
     return state.activeCount === 1 && state.ownerIsCaller && state.leaseSequence > initialSequence
   }, { timeout: 30_000, intervals: [500, 1000, 2000] }).toBe(true)
 
