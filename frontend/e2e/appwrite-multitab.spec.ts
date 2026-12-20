@@ -21,10 +21,10 @@ function capturePresenceId(page: Page): () => string | null {
   return () => presenceId
 }
 
-async function openDashboard(context: BrowserContext) {
+async function openDashboard(context: BrowserContext, rigId: string) {
   const page = await context.newPage()
   const getPresenceId = capturePresenceId(page)
-  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  await page.goto(`/?rigId=${encodeURIComponent(rigId)}`, { waitUntil: 'domcontentloaded' })
   await expect(page.locator('header').filter({ hasText: 'i-Drill' })).toBeVisible({ timeout: 30_000 })
   await page.waitForFunction(() => Boolean((window as any).Appwrite), null, { timeout: 20_000 })
   await expect.poll(() => getPresenceId(), { timeout: 30_000 }).not.toBeNull()
@@ -53,8 +53,8 @@ async function getStatus(page: Page, rigId: string, presenceId?: string) {
 test('Appwrite telemetry elects one producer, hands over on tab close, and stops after last viewer', async ({ context }) => {
   test.setTimeout(150_000)
   const rigId = `E2E_MULTI_TAB_${Date.now()}`
-  const first = await openDashboard(context)
-  const second = await openDashboard(context)
+  const first = await openDashboard(context, rigId)
+  const second = await openDashboard(context, rigId)
 
   await expect.poll(async () => {
     const state = await getStatus(first.page, rigId, first.presenceId)
