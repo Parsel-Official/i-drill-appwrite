@@ -90,7 +90,7 @@ function makeClient(apiKey) {
   return {
     tables: new TablesDB(client),
     getPresence: (presenceId) => request('/presences/' + encodeURIComponent(presenceId)),
-    listPresences: () => request('/presences?queries%5B%5D=limit%28100%29')
+    listPresences: () => request('/presences?queries%5B%5D=' + encodeURIComponent(JSON.stringify({ method: 'limit', values: [100] })))
   };
 }
 
