@@ -55,11 +55,33 @@ The pinned Appwrite Web SDK is loaded from jsDelivr in frontend/index.html until
 
 The Appwrite Cloud region endpoint and project hostname must be registered as a Web platform. If the project uses a self-hosted or custom Appwrite endpoint, add that hostname to the CSP connect-src directive in frontend/index.html.
 
-## Realtime lifecycle
+## Realtime lifecycle and server-owned telemetry
 
-The current implementation uses one presence record per open product tab, rather than one record per account. Multiple tabs from the same account are therefore counted as multiple active dashboard sessions. Closing or losing the tab's Realtime connection removes its connection-bound presence; the final active tab stops producing simulated telemetry.
+Each open dashboard tab creates its own Appwrite Presence with `app=i-drill`, `scope=dashboard`, and its `rigId`. The browser does not generate or write sensor samples.
 
-Leader election is deterministic and independent of browser clocks: the lexicographically smallest active dashboard presence ID wins. Presence events received while the initial presence snapshot is loading are buffered and replayed after the snapshot, then a short startup grace period allows simultaneous visitors to converge on the same leader. When the layout unmounts, the tab deletes only its own presence and unsubscribes from the presence channel; it does not disconnect the shared Realtime client used by telemetry subscriptions.
+Every active tab calls the `i-drill-telemetry-api` Function on a short heartbeat. The Function:
+- validates the caller's Appwrite user ID against the supplied live presence;
+- lists active dashboard presences for the requested rig;
+- uses one deterministic lease row ID per rig in the private `sensor_leases` table;
+- acquires or renews a 12-second lease and writes the next simulated sample in the same TablesDB transaction;
+- relies on TablesDB transaction conflict detection to reject concurrent attempts that changed the same lease row;
+- lets another active tab take over when the previous owner's presence disappears or its lease expires;
+- deletes the lease when the last viewer leaves and sends a release request.
+
+The frontend sends heartbeat requests every 2 seconds. Only the Function holding the current lease writes telemetry. Every telemetry insert is committed atomically with the lease renewal, so a failed or conflicting transaction cannot publish a sample. The telemetry table grants users read permission only; browser-side create permission has been removed. The lease table grants no client permissions.
+
+The lease table schema is:
+- `rig_id` (varchar 64)
+- `owner_presence_id` (varchar 36)
+- `owner_user_id` (varchar 36)
+- `lease_token` (varchar 64)
+- `expires_at` (datetime)
+- `last_heartbeat` (datetime)
+- `sequence` (integer)
+
+The Function is connected to the GitHub `appwrite` branch at `functions/i-drill-telemetry-api`. Its required environment variables are `APPWRITE_DATABASE_ID`, `APPWRITE_TELEMETRY_TABLE_ID`, and `APPWRITE_LEASE_TABLE_ID`; Appwrite supplies the Function endpoint, project ID, and scoped execution API key. The frontend requires `VITE_APPWRITE_FUNCTION_ID=i-drill-telemetry-api`.
+
+If a browser closes without running cleanup, its Realtime-bound presence is removed by Appwrite; the lease expires after at most 12 seconds and the next active tab can acquire it. A clean tab close deletes its own presence and asks the Function to release the lease immediately.
 
 ## Known migration work still required
 
