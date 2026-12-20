@@ -8,8 +8,10 @@
     "src/services/appwrite/client.ts",
     "src/services/appwrite/leadership.ts",
     "src/services/appwrite/simulation.ts",
+    "src/services/appwrite/telemetry.ts",
     "src/services/appwrite/__tests__/leadership.test.ts",
     "src/services/appwrite/__tests__/simulation.test.ts",
+    "src/services/appwrite/__tests__/telemetry.test.ts",
     "src/types/appwrite.d.ts",
     "src/vite-env.d.ts"
   ],
