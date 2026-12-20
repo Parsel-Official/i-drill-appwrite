@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { appwriteEnabled, ensureAppwriteSession, getAppwriteRuntime } from '@/services/appwrite/client'
+import { parseTelemetryPayload } from '@/services/appwrite/telemetry'
 
 export interface AppwriteTelemetryMessage {
   message_type: 'sensor_data'
@@ -40,12 +41,15 @@ export function useAppwriteTelemetry(rigId: string): AppwriteTelemetryState {
         const channel = 'tablesdb.' + services.databaseId + '.tables.' + services.telemetryTableId + '.rows'
         unsubscribe = await services.realtime.subscribe(channel, (event: any) => {
           const row = event?.payload as Record<string, any> | undefined
-          if (!row || row.rig_id !== rigId || !row.payload) return
+          if (!row || row.rig_id !== rigId) return
+
+          const payload = parseTelemetryPayload(row.payload)
+          if (!payload) return
 
           setData({
             message_type: 'sensor_data',
-            data: row.payload,
-            timestamp: String(row.timestamp ?? row.payload.timestamp ?? new Date().toISOString()),
+            data: payload,
+            timestamp: String(row.timestamp ?? payload.timestamp ?? new Date().toISOString()),
           })
         })
 
