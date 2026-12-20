@@ -1,12 +1,10 @@
 import { test, expect } from '@playwright/test'
 
-const siteUrl = process.env.APPWRITE_SITE_URL || 'https://branch-appwrite-b8086c7f82c37054.appwrite.network'
-
 test('Appwrite dashboard authenticates, reads telemetry, and receives live rows', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
 
-  await page.goto(siteUrl, { waitUntil: 'domcontentloaded' })
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
   await expect(page.locator('header').filter({ hasText: 'i-Drill' })).toBeVisible({ timeout: 30_000 })
 
   await page.waitForFunction(() => Boolean((window as any).Appwrite), null, { timeout: 20_000 })
@@ -18,7 +16,18 @@ test('Appwrite dashboard authenticates, reads telemetry, and receives live rows'
       .setProject('6abaa05d001bc0dcedd8')
 
     const account = new sdk.Account(client)
-    const user = await account.get()
+    let user: any
+    let lastAuthError: unknown
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      try {
+        user = await account.get()
+        break
+      } catch (error) {
+        lastAuthError = error
+        await new Promise((resolve) => window.setTimeout(resolve, 500))
+      }
+    }
+    if (!user) throw lastAuthError ?? new Error('Appwrite anonymous session was not established')
     const tablesDB = new sdk.TablesDB(client)
     const rows = await tablesDB.listRows({
       databaseId: 'i-drill',
