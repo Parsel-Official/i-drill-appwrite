@@ -105,7 +105,11 @@ async function listActiveRigPresences(listPresences, rigId, now) {
 }
 
 async function finishTransaction(tables, transactionId, commit) {
-  await tables.updateTransaction({ transactionId, commit });
+  if (commit) {
+    await tables.updateTransaction({ transactionId, commit: true });
+  } else {
+    await tables.updateTransaction({ transactionId, rollback: true });
+  }
 }
 
 module.exports = async ({ req, res, log, error }) => {
@@ -139,7 +143,15 @@ module.exports = async ({ req, res, log, error }) => {
     const activeIds = new Set(activePresences.map((presence) => presence.$id ?? presence.presenceId));
 
     if (action === 'heartbeat') {
-      const callerPresence = await getPresence(presenceId);
+      let callerPresence;
+      try {
+        callerPresence = await getPresence(presenceId);
+      } catch (presenceError) {
+        if (isNotFound(presenceError)) {
+          return res.json({ ok: false, code: 'presence_not_active' }, 403);
+        }
+        throw presenceError;
+      }
       if (
         callerPresence.userId !== userId ||
         !activeIds.has(presenceId) ||
