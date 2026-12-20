@@ -1,9 +1,7 @@
 const { createHash, randomUUID } = require('node:crypto');
-const { Client, ID, TablesDB } = require('node-appwrite');
+const { Client, ID, Query, TablesDB } = require('node-appwrite');
 const { handleDomainAction } = require('./domain');
 
-const APP_ID = 'i-drill';
-const DASHBOARD_SCOPE = 'dashboard';
 const LEASE_TTL_MS = 12_000;
 
 function jsonBody(req) {
@@ -26,11 +24,6 @@ function isConflict(error) {
   return Number(error?.code) === 409 || /conflict|already exists|unique/i.test(String(error?.message ?? ''));
 }
 
-function isUnexpired(presence, now) {
-  if (!presence || presence.status !== 'online') return false;
-  if (presence.expiresAt && Date.parse(presence.expiresAt) <= now) return false;
-  return true;
-}
 
 function generateSensorSample(sequence) {
   const variation = () => 1 + (Math.random() - 0.5) * 0.1;
@@ -72,37 +65,29 @@ function makeClient(apiKey) {
     .setEndpoint(process.env.APPWRITE_FUNCTION_API_ENDPOINT)
     .setProject(process.env.APPWRITE_FUNCTION_PROJECT_ID)
     .setKey(apiKey);
-  const endpoint = process.env.APPWRITE_FUNCTION_API_ENDPOINT.replace(/\/$/, '');
-  const headers = {
-    'X-Appwrite-Project': process.env.APPWRITE_FUNCTION_PROJECT_ID,
-    'X-Appwrite-Key': apiKey,
-    'Content-Type': 'application/json'
-  };
-  const request = async (path) => {
-    const response = await fetch(endpoint + path, { method: 'GET', headers });
-    if (!response.ok) {
-      const body = await response.text();
-      const failure = new Error(`Appwrite API ${response.status}: ${body}`);
-      failure.code = response.status;
-      throw failure;
-    }
-    return response.json();
-  };
-  return {
-    tables: new TablesDB(client),
-    getPresence: (presenceId) => request('/presences/' + encodeURIComponent(presenceId)),
-    listPresences: () => request('/presences')
-  };
+  return { tables: new TablesDB(client) };
 }
 
-async function listActiveRigPresences(listPresences, rigId, now) {
-  const result = await listPresences();
-  return (result.presences ?? []).filter((presence) =>
-    isUnexpired(presence, now) &&
-    presence.metadata?.app === APP_ID &&
-    presence.metadata?.scope === DASHBOARD_SCOPE &&
-    presence.metadata?.rigId === rigId
-  );
+async function listActiveRigSessions(tables, databaseId, sessionsTableId, rigId, now) {
+  const result = await tables.listRows({
+    databaseId,
+    tableId: sessionsTableId,
+    queries: [Query.equal('rig_id', rigId)],
+    limit: 100
+  });
+  const active = [];
+  for (const session of result.rows ?? []) {
+    if (session.status === 'active' && Date.parse(session.expires_at) > now) {
+      active.push(session);
+    } else if (Date.parse(session.expires_at) <= now) {
+      try {
+        await tables.deleteRow({ databaseId, tableId: sessionsTableId, rowId: session.$id });
+      } catch (cleanupError) {
+        if (!isNotFound(cleanupError)) throw cleanupError;
+      }
+    }
+  }
+  return active;
 }
 
 async function finishTransaction(tables, transactionId, commit) {
@@ -139,51 +124,63 @@ module.exports = async ({ req, res, log, error }) => {
   }
   const action = ['heartbeat', 'release', 'status'].includes(body.action) ? body.action : 'invalid';
   const rigId = typeof body.rigId === 'string' ? body.rigId.trim() : '';
-  const presenceId = typeof body.presenceId === 'string' ? body.presenceId.trim() : '';
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
   const userId = req.headers?.['x-appwrite-user-id'];
 
-  if (!userId || !rigId || rigId.length > 64 || action === 'invalid' || (action !== 'status' && (!presenceId || presenceId.length > 36))) {
+  if (!userId || !rigId || rigId.length > 64 || action === 'invalid' || (action !== 'status' && (!sessionId || sessionId.length > 36))) {
     return res.json({ ok: false, code: 'invalid_request' }, 400);
   }
 
   const databaseId = process.env.APPWRITE_DATABASE_ID;
   const telemetryTableId = process.env.APPWRITE_TELEMETRY_TABLE_ID;
   const leaseTableId = process.env.APPWRITE_LEASE_TABLE_ID;
-  if (!databaseId || !telemetryTableId || !leaseTableId) {
+  const sessionsTableId = process.env.APPWRITE_DASHBOARD_SESSIONS_TABLE_ID;
+  if (!databaseId || !telemetryTableId || !leaseTableId || !sessionsTableId) {
     error('Missing database/table environment variables.');
     return res.json({ ok: false, code: 'server_misconfigured' }, 500);
   }
 
   const ephemeralKey = req.headers?.['x-appwrite-key'];
   if (!ephemeralKey) return res.json({ ok: false, code: 'missing_function_key' }, 500);
-  const { tables, getPresence, listPresences } = makeClient(ephemeralKey);
+  const { tables } = makeClient(ephemeralKey);
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const leaseId = leaseRowId(rigId);
 
   try {
-    const activePresences = await listActiveRigPresences(listPresences, rigId, now);
-    const activeIds = new Set(activePresences.map((presence) => presence.$id ?? presence.presenceId));
+    const activeSessions = await listActiveRigSessions(tables, databaseId, sessionsTableId, rigId, now);
+    const activeIds = new Set(activeSessions.map((session) => session.session_id));
 
-    if (action === 'heartbeat' || (action === 'status' && presenceId)) {
-      let callerPresence;
+    if (action === 'heartbeat') {
+      let callerSession = null;
       try {
-        callerPresence = await getPresence(presenceId);
-      } catch (presenceError) {
-        if (isNotFound(presenceError)) {
-          return res.json({ ok: false, code: 'presence_not_active' }, 403);
-        }
-        throw presenceError;
+        callerSession = await tables.getRow({
+          databaseId,
+          tableId: sessionsTableId,
+          rowId: sessionId
+        });
+      } catch (sessionError) {
+        if (isNotFound(sessionError)) return res.json({ ok: false, code: 'session_not_active' }, 403);
+        throw sessionError;
       }
-      if (
-        callerPresence.userId !== userId ||
-        !activeIds.has(presenceId) ||
-        callerPresence.metadata?.app !== APP_ID ||
-        callerPresence.metadata?.scope !== DASHBOARD_SCOPE ||
-        callerPresence.metadata?.rigId !== rigId ||
-        !isUnexpired(callerPresence, now)
-      ) {
-        return res.json({ ok: false, code: 'presence_not_active' }, 403);
+      if (callerSession.owner_user_id !== userId || callerSession.rig_id !== rigId || callerSession.status !== 'active') {
+        return res.json({ ok: false, code: 'session_not_active' }, 403);
+      }
+      await tables.updateRow({
+        databaseId,
+        tableId: sessionsTableId,
+        rowId: sessionId,
+        data: {
+          last_seen: nowIso,
+          expires_at: new Date(now + LEASE_TTL_MS).toISOString()
+        }
+      });
+    }
+
+    if (action === 'status' && sessionId) {
+      const callerSession = activeSessions.find((session) => session.session_id === sessionId);
+      if (!callerSession || callerSession.owner_user_id !== userId) {
+        return res.json({ ok: false, code: 'session_not_active' }, 403);
       }
     }
 
@@ -200,8 +197,8 @@ module.exports = async ({ req, res, log, error }) => {
       }
       return res.json({
         ok: true,
-        activeCount: activePresences.length,
-        ownerIsCaller: Boolean(currentLease && currentLease.owner_presence_id === presenceId),
+        activeCount: activeSessions.length,
+        ownerIsCaller: Boolean(currentLease && currentLease.owner_presence_id === sessionId),
         leaseSequence: Number(currentLease?.sequence) || 0,
         leaseExpiresAt: currentLease?.expires_at ?? null,
         state: currentLease ? 'running' : 'stopped'
@@ -224,7 +221,7 @@ module.exports = async ({ req, res, log, error }) => {
       }
 
       if (action === 'release') {
-        if (lease && lease.owner_presence_id === presenceId && lease.owner_user_id === userId) {
+        if (lease && lease.owner_presence_id === sessionId && lease.owner_user_id === userId) {
           await tables.deleteRow({
             databaseId,
             tableId: leaseTableId,
@@ -232,18 +229,18 @@ module.exports = async ({ req, res, log, error }) => {
             transactionId
           });
           await finishTransaction(tables, transactionId, true);
-          return res.json({ ok: true, state: activePresences.length ? 'handover_pending' : 'stopped' });
+          return res.json({ ok: true, state: activeSessions.length ? 'handover_pending' : 'stopped' });
         }
-        if (lease && activePresences.length === 0) {
+        if (lease && activeSessions.length === 0) {
           await tables.deleteRow({ databaseId, tableId: leaseTableId, rowId: leaseId, transactionId });
           await finishTransaction(tables, transactionId, true);
           return res.json({ ok: true, state: 'stopped' });
         }
         await finishTransaction(tables, transactionId, false);
-        return res.json({ ok: true, state: activePresences.length ? 'running' : 'stopped' });
+        return res.json({ ok: true, state: activeSessions.length ? 'running' : 'stopped' });
       }
 
-      if (activePresences.length === 0) {
+      if (activeSessions.length === 0) {
         if (lease) {
           await tables.deleteRow({ databaseId, tableId: leaseTableId, rowId: leaseId, transactionId });
           await finishTransaction(tables, transactionId, true);
@@ -255,19 +252,19 @@ module.exports = async ({ req, res, log, error }) => {
 
       const ownerStillActive = lease && activeIds.has(lease.owner_presence_id);
       const leaseExpired = !lease || Date.parse(lease.expires_at) <= now || !ownerStillActive;
-      if (lease && !leaseExpired && lease.owner_presence_id !== presenceId) {
+      if (lease && !leaseExpired && lease.owner_presence_id !== sessionId) {
         await finishTransaction(tables, transactionId, false);
         return res.json({ ok: true, state: 'standby', leaseExpiresAt: lease.expires_at });
       }
 
-      const token = lease && !leaseExpired && lease.owner_presence_id === presenceId
+      const token = lease && !leaseExpired && lease.owner_presence_id === sessionId
         ? lease.lease_token
         : randomUUID();
       const sequence = (Number(lease?.sequence) || 0) + 1;
       const expiresAt = new Date(now + LEASE_TTL_MS).toISOString();
       const leaseData = {
         rig_id: rigId,
-        owner_presence_id: presenceId,
+        owner_presence_id: sessionId,
         owner_user_id: userId,
         lease_token: token,
         expires_at: expiresAt,
@@ -308,11 +305,11 @@ module.exports = async ({ req, res, log, error }) => {
       });
 
       await finishTransaction(tables, transactionId, true);
-      log(`Produced telemetry for ${rigId}; owner=${presenceId}; sequence=${sequence}`);
+      log(`Produced telemetry for ${rigId}; owner=${sessionId}; sequence=${sequence}`);
       return res.json({
         ok: true,
         state: 'producing',
-        ownerPresenceId: presenceId,
+        ownerSessionId: sessionId,
         leaseExpiresAt: expiresAt,
         sequence
       });
