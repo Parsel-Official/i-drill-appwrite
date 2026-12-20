@@ -65,7 +65,12 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
         })
         presenceCreated = true
 
-        if (disposed) return
+        if (disposed) {
+          await services.presences.delete({ presenceId })
+          presenceCreated = false
+          await invoke('release')
+          return
+        }
         await heartbeat()
         if (!disposed) {
           heartbeatTimer = window.setInterval(() => {
@@ -75,9 +80,14 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
       } catch (error) {
         console.error('[i-Drill] Appwrite dashboard session initialization failed:', error)
         if (presenceCreated) {
-          void services.presences.delete({ presenceId }).catch((cleanupError: unknown) => {
-            console.warn('[i-Drill] Could not remove failed dashboard presence:', cleanupError)
-          })
+          void (async () => {
+            try {
+              await services.presences.delete({ presenceId })
+              await invoke('release')
+            } catch (cleanupError) {
+              console.warn('[i-Drill] Could not release failed dashboard presence:', cleanupError)
+            }
+          })()
         }
       }
     }
