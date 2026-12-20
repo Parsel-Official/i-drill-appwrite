@@ -61,6 +61,7 @@ test('Appwrite dashboard authenticates, reads telemetry, and receives live rows'
     }
   })
 
+  console.info('Appwrite live verification result:', result)
   expect(result.userId).toBeTruthy()
   expect(result.rowCount).toBeGreaterThan(0)
   expect(result.latestRow).toBeTruthy()
