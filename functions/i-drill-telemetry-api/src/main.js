@@ -152,7 +152,7 @@ module.exports = async ({ req, res, log, error }) => {
       }
     }
 
-    const transaction = await tables.createTransaction({ ttl: 10 });
+    const transaction = await tables.createTransaction({ ttl: 60 });
     const transactionId = transaction.$id;
     let lease = null;
 
