@@ -26,12 +26,12 @@ Create these columns in sensor_telemetry:
 
 | Column | Type | Required |
 |---|---|---|
-| rig_id | String | Yes |
+| rig_id | Varchar | Yes |
 | timestamp | Datetime | Yes |
 | sequence | Integer | Yes |
-| payload | JSON | Yes |
+| payload | Text | Yes |
 
-Enable row-level security. At table level, grant Role.users() permission to create rows and read rows. The application writes row-level read permission for Role.users() so all signed-in and anonymous Appwrite users can receive the telemetry events.
+Enable row-level security. At table level, grant Role.users() permission to create rows and read rows. The `payload` text column stores the sensor object as `JSON.stringify(payload)` because TablesDB columns use typed scalar fields rather than an arbitrary JSON column. The frontend parses this text back into an object before updating the charts. The application writes row-level read permission for Role.users() so all signed-in and anonymous Appwrite users can receive the telemetry events.
 
 No API key belongs in the browser or in Vite environment variables.
 
