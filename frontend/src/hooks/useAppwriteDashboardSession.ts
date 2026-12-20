@@ -1,17 +1,13 @@
 import { useEffect } from 'react'
 import { appwriteEnabled, ensureAppwriteSession, getAppwriteRuntime } from '@/services/appwrite/client'
-import { electDashboardLeader, getPresenceId, isDashboardPresence, type DashboardPresence } from '@/services/appwrite/leadership'
-import { generateSimulatedSensorData } from '@/services/appwrite/simulation'
 
 const APP_ID = 'i-drill'
 const DASHBOARD_SCOPE = 'dashboard'
-const SIMULATION_INTERVAL_MS = 2000
-const LEADER_STARTUP_GRACE_MS = 1200
+const HEARTBEAT_INTERVAL_MS = 2_000
 
 /**
- * Keeps one Appwrite presence per open product tab and elects exactly one
- * visible tab as the telemetry producer. The shared Realtime connection is
- * intentionally not disconnected here because other hooks use it too.
+ * Registers one presence per dashboard tab. Tabs only request a server tick;
+ * the Appwrite Function owns the lease, generates sensor data and writes rows.
  */
 export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
   useEffect(() => {
@@ -21,119 +17,39 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
     if (!services) return
 
     let disposed = false
-    let snapshotReady = false
     let presenceCreated = false
-    let isLeader = false
-    let isPublishing = false
-    let unsubscribePresences: { unsubscribe: () => Promise<void> } | undefined
-    let producerTimer: number | undefined
-    let reconcileTimer: number | undefined
-    let startupTimer: number | undefined
-    let sequence = 0
-
+    let heartbeatTimer: number | undefined
+    let heartbeatInFlight = false
     const presenceId = services.sdk.ID.unique()
-    const presencesById = new Map<string, DashboardPresence>()
-    const pendingPresenceEvents: any[] = []
+    const functionId = import.meta.env.VITE_APPWRITE_FUNCTION_ID?.trim()
 
-    const stopProducer = () => {
-      if (producerTimer !== undefined) {
-        window.clearInterval(producerTimer)
-        producerTimer = undefined
-      }
+    const invoke = async (action: 'heartbeat' | 'release') => {
+      if (!functionId) throw new Error('VITE_APPWRITE_FUNCTION_ID is not configured.')
+      await services.functions.createExecution({
+        functionId,
+        body: JSON.stringify({ action, rigId, presenceId }),
+        async: false,
+        path: '/',
+        method: 'POST',
+      })
     }
 
-    const publishSample = async () => {
-      if (disposed || !isLeader || isPublishing) return
-
-      isPublishing = true
-      const payload = generateSimulatedSensorData()
-      sequence += 1
-
+    const heartbeat = async () => {
+      if (disposed || heartbeatInFlight) return
+      heartbeatInFlight = true
       try {
-        await services.tablesDB.createRow({
-          databaseId: services.databaseId,
-          tableId: services.telemetryTableId,
-          rowId: services.sdk.ID.unique(),
-          data: {
-            rig_id: rigId,
-            timestamp: payload.timestamp,
-            sequence,
-            payload: JSON.stringify(payload),
-          },
-          permissions: [
-            services.sdk.Permission.read(services.sdk.Role.users()),
-          ],
-        })
+        await invoke('heartbeat')
       } catch (error) {
-        console.error('[i-Drill] Appwrite telemetry write failed:', error)
+        console.error('[i-Drill] Appwrite telemetry heartbeat failed:', error)
       } finally {
-        isPublishing = false
+        heartbeatInFlight = false
       }
-    }
-
-    const reconcileLeadership = () => {
-      if (disposed || !snapshotReady) return
-
-      const electedLeaderId = electDashboardLeader(presencesById.entries())
-      const shouldLead = electedLeaderId === presenceId
-
-      if (shouldLead && !isLeader) {
-        isLeader = true
-        void publishSample()
-        producerTimer = window.setInterval(() => {
-          void publishSample()
-        }, SIMULATION_INTERVAL_MS)
-      } else if (!shouldLead && isLeader) {
-        isLeader = false
-        stopProducer()
-      }
-    }
-
-    const scheduleReconcile = () => {
-      if (reconcileTimer !== undefined) window.clearTimeout(reconcileTimer)
-      reconcileTimer = window.setTimeout(reconcileLeadership, 150)
-    }
-
-    const applyPresenceEvent = (event: any) => {
-      const presence = event?.payload as DashboardPresence | undefined
-      if (!presence) return
-
-      const id = getPresenceId(presence)
-      if (!id) return
-
-      const eventNames = Array.isArray(event.events) ? event.events as string[] : []
-      const isDelete = eventNames.some((name) => name.endsWith('.delete'))
-
-      if (isDelete || !isDashboardPresence(presence, APP_ID, DASHBOARD_SCOPE)) {
-        presencesById.delete(id)
-      } else {
-        presencesById.set(id, presence)
-      }
-    }
-
-    const onPresenceEvent = (event: any) => {
-      // Buffer events received during the initial list() snapshot. Replaying
-      // them after the snapshot prevents a concurrent join/leave being lost.
-      if (!snapshotReady) {
-        pendingPresenceEvents.push(event)
-        return
-      }
-
-      applyPresenceEvent(event)
-      scheduleReconcile()
     }
 
     const initialize = async () => {
       try {
         await ensureAppwriteSession()
         if (disposed) return
-
-        const presenceSubscription = await services.realtime.subscribe('presences', onPresenceEvent)
-        unsubscribePresences = presenceSubscription
-        if (disposed) {
-          await presenceSubscription.unsubscribe()
-          return
-        }
 
         await services.realtime.upsertPresence({
           presenceId,
@@ -149,42 +65,15 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
         })
         presenceCreated = true
 
-        if (disposed) {
-          await services.presences.delete({ presenceId })
-          return
+        if (disposed) return
+        await heartbeat()
+        if (!disposed) {
+          heartbeatTimer = window.setInterval(() => {
+            void heartbeat()
+          }, HEARTBEAT_INTERVAL_MS)
         }
-
-        const snapshot = await services.presences.list({})
-        if (disposed) {
-          await services.presences.delete({ presenceId })
-          return
-        }
-
-        presencesById.clear()
-        for (const presence of (snapshot.presences ?? []) as DashboardPresence[]) {
-          const id = getPresenceId(presence)
-          if (id && isDashboardPresence(presence, APP_ID, DASHBOARD_SCOPE)) {
-            presencesById.set(id, presence)
-          }
-        }
-
-        // Ensure this tab is represented even if the snapshot was served just
-        // before its own upsert became visible to list().
-        presencesById.set(presenceId, {
-          presenceId,
-          status: 'online',
-          metadata: { app: APP_ID, scope: DASHBOARD_SCOPE, rigId },
-        })
-
-        for (const event of pendingPresenceEvents) applyPresenceEvent(event)
-        pendingPresenceEvents.length = 0
-        snapshotReady = true
-
-        // Give simultaneous visitors time to receive each other's upsert
-        // events before all clients make the same deterministic election.
-        startupTimer = window.setTimeout(reconcileLeadership, LEADER_STARTUP_GRACE_MS)
       } catch (error) {
-        console.error('[i-Drill] Appwrite dashboard presence initialization failed:', error)
+        console.error('[i-Drill] Appwrite dashboard session initialization failed:', error)
         if (presenceCreated) {
           void services.presences.delete({ presenceId }).catch((cleanupError: unknown) => {
             console.warn('[i-Drill] Could not remove failed dashboard presence:', cleanupError)
@@ -197,23 +86,20 @@ export function useAppwriteDashboardSession(rigId = 'RIG_01'): void {
 
     return () => {
       disposed = true
-      isLeader = false
-      stopProducer()
-      if (reconcileTimer !== undefined) window.clearTimeout(reconcileTimer)
-      if (startupTimer !== undefined) window.clearTimeout(startupTimer)
+      if (heartbeatTimer !== undefined) window.clearInterval(heartbeatTimer)
 
-      if (unsubscribePresences) {
-        void unsubscribePresences.unsubscribe().catch((error) => {
-          console.warn('[i-Drill] Could not unsubscribe from presence events:', error)
-        })
-      }
-
-      // Delete only this tab's presence. Do not disconnect the shared Realtime
-      // client, which may still carry telemetry subscriptions from other hooks.
       if (presenceCreated) {
-        void services.presences.delete({ presenceId }).catch((error: unknown) => {
-          console.warn('[i-Drill] Could not remove dashboard presence:', error)
-        })
+        // Delete the presence first so the Function sees the latest viewer set.
+        // If the browser is terminated before this completes, the lease TTL is
+        // the fallback and prevents an abandoned producer from continuing.
+        void (async () => {
+          try {
+            await services.presences.delete({ presenceId })
+            await invoke('release')
+          } catch (error) {
+            console.warn('[i-Drill] Dashboard session release deferred to lease expiry:', error)
+          }
+        })()
       }
     }
   }, [rigId])
